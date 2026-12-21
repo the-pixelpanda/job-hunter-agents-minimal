@@ -9,10 +9,12 @@
 - Edit tracked framework files: `AGENTS.md`, `README.md`, `CLAUDE.md`, `playbook/*.md`, `.gitignore`.
 - Add, rename, or remove framework files/playbook pages; reword rules; change default modes or names.
 - Restructure the mode menus, the state schema (in `playbook/memory.md`), the dedup algorithm — but **never loosen the dedup rule or the "state/ is never committed" rule** without the user stating that explicitly as the goal.
+- Change how the framework talks to the job store (the JHS MCP tools, their status mapping, the search/apply flows) — the job store itself is external.
 
 ## What it must never do
 
 - Touch `state/` — except when the user explicitly orders a state edit/migration, in which case back up the affected file first (`<file>.bak-YYYYMM-DD` inside `state/`).
+- Touch the JHS job store (or the legacy ledger archive) except on an explicit user order (migration, cleanup); back up affected local files first.
 - Commit or push anything unless the user explicitly orders a commit; before any commit, run the status check and verify **no `state/` path is staged**.
 - Redesign on its own initiative — propose, wait for approval, then implement.
 
