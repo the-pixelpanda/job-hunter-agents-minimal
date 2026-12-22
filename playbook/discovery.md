@@ -8,7 +8,7 @@ Asked at session start on first run (or whenever the user says "discover me agai
 | **Standard Intake** | `standard` | ~15 min | Solid working profile |
 | **Deep Discovery** | `deep` | iterative | Full mapping, loops until converged |
 
-The user picks; record the choice in `state/progress.md`.
+The user picks; record the choice in `state/CURRENT.md`.
 
 ## Before asking anything
 
@@ -47,14 +47,14 @@ Cover everything in `standard`, then iterate in rounds:
 
 - Round questions on: projects & portfolio, metrics/impact per role, certifications & education, talks/writing, leadership scope, tooling depth per skill, target-company list, cover-letter voice/preferences, typical form questions (EEO, salary, notice period, referrals, relocation, "why us" templates), account inventory with verification status, email inbox access for validations.
 - After each round, summarize the profile back; user corrects; apply corrections (user override rule).
-- **Convergence test**: stop when a full round produces no new material facts and the user agrees the profile is complete. Record `discovery: deep — converged YYYY-MM-DD` in `progress.md`.
+- **Convergence test**: stop when a full round produces no new material facts and the user agrees the profile is complete. Record `discovery: deep — converged YYYY-MM-DD` in `state/CURRENT.md`.
 
 ## Every answer, every time
 
 1. Append the Q&A to `state/candidate/qa.md`.
 2. Route the fact to its file (`profile.md` / `skills.md` / `preferences.md` / …).
-3. Checkpoint `progress.md`.
+3. Checkpoint `state/CURRENT.md`.
 
 ## After discovery
 
-Offer the execution mode menu (`scout` / `advance` / `campaign`) and the apply mode (`copilot` first time, `autopilot` after). Persist choices to `progress.md`.
+Offer the execution mode menu (`scout` / `advance` / `campaign`) and the apply mode (`copilot` first time, `autopilot` after). Persist choices to `state/CURRENT.md`.

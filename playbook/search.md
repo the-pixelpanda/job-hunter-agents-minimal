@@ -25,16 +25,16 @@ Tips:
    - `items` (up to 500; `title` + `company_name` required; always include `platform`, `external_id`, `url`/`apply_url`).
    The store performs source, exact and possible duplicate detection without auto-merging and returns per-item `outcome` + `job_id`:
    - `duplicate` → known job; count as duplicate, do not act on it again.
-   - possible → a possible-duplicate pair was created; review with `list_duplicates(status="pending")` and resolve via `resolve_duplicate` (`same` / `different` / `unsure`).
+   - possible → a possible-duplicate pair was created. Do not dump pairs with `list_duplicates` (it returns full records, 50 KB+): note both job ids, exclude them from the pool, and resolve in a batch (see `playbook/memory.md`) only when a pair blocks a target or the user asks.
    - `new` → stored; keep the `job_id` if you will act on it later.
 3. Apply quick criteria from `criteria.md`: obviously-off-target hits → `update_job(id, status: "skipped", status_reason: "BLACKLISTED: <reason>")` (the store has no `blacklisted` status — use `skipped` + reason) so they are never surfaced or applied later; otherwise keep `new` (optionally set `score` / `score_reason`).
 
-Batch-size rule: checkpoint `progress.md` every ~10 stored jobs (or after each ingest call) so an interruption loses nothing.
+Checkpoint: the JHS store is the checkpoint (every `ingest_jobs` outcome is stored server-side). At the end of the run put a few lines in `state/CURRENT.md` (new stored, dupes, queue total) — no per-job narration.
 
 ## 4. Close out the run
 
-1. Read the queue view from the store: `list_jobs(status="new")` and `list_jobs(status="queued")`; `dashboard` gives totals. `state/jobs/queue.md` is a legacy read-only archive — do not rebuild it; if you keep a human-readable view, derive it from the store and say so.
-2. Append a `log.md` line: queries used, hits seen, new stored, dupes skipped, possible pairs resolved.
+1. Read the queue view from the store with one filtered call: `list_jobs(status=["new","queued"], fields="id,title,company_name,platform,remote_type,location,apply_url,posted_at", limit=200, sort="posted_at desc")`; `dashboard` gives totals. The old `queue.md` is a legacy archive (moved to `state/archive/`) — never read or rebuild it.
+2. One short line in `state/CURRENT.md` (queries used, hits, new stored, dupes skipped). No `log.md` essay.
 3. Report to the user in one short block (counts from the ingest responses):
 
 ```
@@ -47,7 +47,7 @@ next: say "apply" (advance) or "campaign" to search+apply
 ## Rules
 
 - Never store the same job twice — always pass `platform`, `external_id`, `url` to `ingest_jobs` and read the returned outcomes.
-- Never write job rows to `state/jobs/ledger.jsonl` or any other file; the JHS store is the only job store.
+- Never write job rows to any file; the JHS store is the only job store (legacy ledgers live in `state/archive/`, read-only).
 - Never apply in Scout mode.
 - Re-running the same queries must produce 0 `new` outcomes (all `duplicate` / possible) — if it produces new ones, the dedup fields were wrong; fix before continuing.
 - All state writes (JHS + files) happen before the report is spoken.

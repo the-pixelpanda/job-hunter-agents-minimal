@@ -6,9 +6,9 @@ A **codeless agent framework** for searching and applying to jobs. No scripts, n
 
 - **Agent instructions** (committed, tiny): `AGENTS.md` is the entry point; `playbook/` holds the workflows. The agent reads a playbook file only when the task calls for it.
 - **Job store — JHS MCP** (`jhs`): the live store for jobs, statuses, applications and duplicate pairs. It is a hosted, Postgres-backed state service reached through the harness's MCP connection (streamable HTTP, authenticated with a `JHS_API_KEY` credential). The agent uses its tools (`dashboard`, `ingest_jobs`, `list_jobs`, `get_job`, `update_job`, `mark_applied`, `list_applications`, `list_duplicates`, `resolve_duplicate`; in this harness `mcp__jhs__<tool>`).
-- **Knowledge base** (`state/`, gitignored, local-only): everything else the agent learns — your CV, skills, preferences, rules, answers, platforms, accounts, assumptions, reports, and the pre-migration legacy ledgers. Never committed, never pushed.
+- **Knowledge base** (`state/`, gitignored, local-only): everything else the agent learns — `state/CURRENT.md` (the only live-state file read at session start), your CV, skills, preferences, rules, answers, platforms, accounts, and assumptions. History (reports, old kits, legacy ledgers) lives in `state/archive/` and is never auto-read. Never committed, never pushed.
 - **Native deduplication**: `ingest_jobs` matches by `platform:external-id` → canonical URL → normalized `title|company|location`; possible duplicates are flagged for review (never auto-merged); `mark_applied` refuses a second application for the same job.
-- **Crash-proof**: after every unit of work the agent checkpoints `state/progress.md` and the JHS store. New session → it resumes where it left off.
+- **Crash-proof**: the JHS store row (`mark_applied` / `update_job` / `ingest_jobs`) is the checkpoint for every unit of work; `state/CURRENT.md` holds the few-line pointer. New session → it resumes where it left off.
 
 ## Job store quick start
 
@@ -47,7 +47,10 @@ playbook/
   apply.md           Advance/Campaign apply workflow, accounts, reports (mark_applied in JHS)
   owner.md           Owner mode: how the framework edits itself
 state/               runtime knowledge — gitignored, created by the agent
-  jobs/ledger.jsonl, applications/ledger.jsonl   legacy archive (read-only, pre-2026-12-21)
+  CURRENT.md         live state (≤ ~3 KB): modes, caps, last action, pointer
+  decisions.md, assumptions.md, answers/forms.md, accounts/, candidate/
+  jobs/CURRENT-KIT.md  one fact book for applying
+  archive/           history, reports, legacy ledgers (read-only, never auto-read)
 ```
 
 ## Guarantees

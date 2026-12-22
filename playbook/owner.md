@@ -13,7 +13,7 @@
 
 ## What it must never do
 
-- Touch `state/` — except when the user explicitly orders a state edit/migration, in which case back up the affected file first (`<file>.bak-YYYYMM-DD` inside `state/`).
+- Touch `state/` — except when the user explicitly orders a state edit/migration/cleanup, in which case back up the affected file first (`<file>.bak-YYYYMM-DD` inside `state/`).
 - Touch the JHS job store (or the legacy ledger archive) except on an explicit user order (migration, cleanup); back up affected local files first.
 - Commit or push anything unless the user explicitly orders a commit; before any commit, run the status check and verify **no `state/` path is staged**.
 - Redesign on its own initiative — propose, wait for approval, then implement.

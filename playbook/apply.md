@@ -6,47 +6,47 @@ Runs in **Advance** (apply to the saved queue only, no searching) or **Campaign*
 
 | Mode | Key | Behavior |
 |---|---|---|
-| **Autopilot** | `autopilot` (default) | Never asks mid-run. Fills forms from state; where data is missing, makes the most reasonable assumption, logs it to `state/assumptions.md`, continues. Reports all assumptions at the end. |
-| **Copilot** | `copilot` (default for the **first** apply session) | Works autonomously on everything known; asks the user only when genuinely stuck (unknown field with no reasonable default, captcha, payment, destructive/irreversible step, account creation needing phone/email validation not available). Every answer is recorded immediately and reused forever. |
+| **Autopilot** (default) | `autopilot` | Never asks mid-run. Fills forms from state; where data is missing, makes the most reasonable assumption, records it in the `mark_applied` `assumptions` field, continues. Reports all assumptions at the end. |
+| **Copilot** (first-session default) | `copilot` | Works autonomously on everything known; asks the user only when genuinely stuck (unknown field with no reasonable default, captcha, payment, destructive/irreversible step, account creation needing phone/email validation not available). Every answer is recorded immediately and reused forever. |
 
-User can switch mode at any time ("autopilot from now on" / "ask me when unsure"). Persist in `progress.md`.
+Choose the mode from `state/CURRENT.md`; user can switch at any time. Persist the switch in `state/CURRENT.md`.
 
-## Setup (once per session)
+## Setup (once per session — read little)
 
-1. Read `progress.md`, `decisions.md`, `accounts/index.md`, `answers/forms.md`, and `accounts/<platform>.md` for each platform in the queue.
-2. Build the worklist from the store: `list_jobs(status="new")` + `list_jobs(status="queued")` (paginate with `limit` ≤200 / `offset`). Drop every job that is `blocked` / `skipped` / `expired` / `applied`, and cross-check `list_applications` — anything with an application is done. Resolve any pending duplicate pair for a candidate (`list_duplicates` / `resolve_duplicate`) before acting on either job.
-3. If worklist is empty → report "nothing to apply to" (and why: all applied / queue empty) and stop.
-4. Accounts: for each platform needed, check `accounts/index.md`:
-   - Existing/pre-authenticated session → use it.
-   - Credentials stored → log in with them.
-   - No account → create one. Email: use a user-provided address/inbox (if inbox access exists, validate the verification email) or an address the user designates. **Never invent a personal identity** — invented identity details go to `assumptions.md`. Ask first in Copilot; assume in Autopilot.
-   - Record every created account/credential in `accounts/index.md` immediately.
+1. Read **only** `state/CURRENT.md`, `state/decisions.md`, `state/answers/forms.md`, `state/accounts/index.md`, and `state/accounts/<platform>.md` for the platforms in the batch. Do **not** read old reports, kits, logs or archives. `state/CURRENT-KIT.md` is the one fact book for applying.
+2. Build the worklist from the store with **one filtered call**:
+   `list_jobs(status=["new","queued"], platform=[…], location="Jordan", fields="id,title,company_name,location,remote_type,platform,url,apply_url,external_id,posted_at", sort="posted_at desc", limit=200)`
+   Filter in the store (`platform`, `company`, `location`, `remote_type`, `posted_since`, `applied_since`, `q`) — never fetch all jobs and filter locally. Pull descriptions only for the chosen targets in one call: `list_jobs(ids=[…], fields="id,title,company_name,description")`.
+3. If the worklist is empty → report "nothing to apply to" (and why: all applied / queue empty) and stop. Never call `list_duplicates` or open archives to diagnose it.
+4. Accounts: check `state/accounts/index.md` for the platforms needed — pre-authenticated session → use it; stored credentials → log in; none → create with `badr.alashqar.apply@gmail.com` (Google sign-in first). Never invent a personal identity. Record any new account immediately.
+5. Caps: per-employer **max 2 per cycle (day), max 5 lifetime**; frozen employers listed in `state/CURRENT.md`. Check with `list_jobs(company="X", status="applied", applied_since="<today>T00:00:00+03:00", fields="id", limit=1)`.
 
 ## Per-job loop (checkpoint after each job)
 
-1. **Dedup re-check** — `get_job(id)`: if `status` is `applied` or the job has an `application` → skip, count as dedup; if `blocked` / `skipped` / `expired` → skip.
-2. Open the posting; verify it is live. Dead → `update_job(id, status: "expired", status_reason: "posting dead: <detail>")` in the store, next.
+1. **Dedup re-check** — the batch row is from `list_jobs`; if its `status` is not `new`/`queued` → skip, count as dedup. Only `get_job` when you need `sources` / `history` / `application`.
+2. Open the posting; verify it is live. Dead → `update_job(id, status: "expired", status_reason: "posting dead: <detail>")`, next.
 3. Fill the application using, in order of authority:
-   1. `answers/forms.md` (exact remembered answers)
-   2. `profile.md` / `experience.md` / `skills.md` / `preferences.md`
+   1. `state/answers/forms.md` (exact remembered answers)
+   2. `profile.md` / `experience.md` / `skills.md` / `preferences.md` + `state/CURRENT-KIT.md`
    3. the CV in `candidate/cv/`
-   4. `decisions.md` standing rules (e.g. "never state a notice period over 4 weeks")
-   5. otherwise → **Autopilot**: best-effort assumption + log to `assumptions.md`; **Copilot**: ask the user, then append the answer to `answers/forms.md` (or `qa.md` if one-off).
-4. Attach the CV; pick the right CV version if several exist (default: the latest; note the choice).
-5. Review answers on the final page. Submit only applications — never confirm irreversible side effects (payments, agreements to terms the user hasn't sanctioned) without user go-ahead.
-6. Capture proof: confirmation text/reference/screenshot path → `mark_applied(id, applied_at: <RFC 3339 with timezone>, apply_mode, platform, account_ref, resume_ref, confirmation_ref, notes, assumptions)`. That records the application and moves the job to `applied`; it refuses a second application for the same job. Do **not** use `update_job(status: "applied")` as the record (it creates a bare application row with no details). A failed / blocked job → `update_job(id, status: "blocked", status_reason: "<why>")`; a fit / policy skip → `update_job(id, status: "skipped", status_reason: "<why>")`.
-7. Learned something about the platform (field meaning, workaround, selector, validation quirk, flow change) → append to `accounts/<platform>.md` right away.
-8. Checkpoint `progress.md` (last applied job id, position in worklist).
+   4. `decisions.md` standing rules
+   5. otherwise → **Autopilot**: best-effort assumption, recorded in the `mark_applied` `assumptions` object (and `state/assumptions.md` only if still open at the end); **Copilot**: ask the user, then append the answer to `state/answers/forms.md` (or `state/candidate/qa.md` if one-off).
+4. Attach the CV from `C:\Users\Badr\Downloads\resume+09+2026.pdf` (the only path the file chooser accepts; record `resume_ref: "resume+09+2026.pdf"`).
+5. Review the final page. Submit only applications — never confirm irreversible side effects (payments, unsanctioned terms) without user go-ahead.
+6. Capture proof: confirmation text / reference / URL → `mark_applied(id, applied_at: <RFC 3339 with +03:00>, apply_mode, platform, account_ref, resume_ref, confirmation_ref, notes, assumptions)`. That records the application and moves the job to `applied`. Do **not** use `update_job(status:"applied")` as the record. Failed/blocked → `update_job(id, status:"blocked", status_reason:"<why>")`; fit/policy skip → `status:"skipped"` with reason.
+7. **Close the tab immediately** (tab hygiene) — apply-then-close or decide-then-close. Never leave a tab open; never close a page you did not open.
+8. Platform insight → append ONE concise line to `state/accounts/<platform>.md`.
+9. Checkpoint: the JHS row is the checkpoint. At the end of the batch update `state/CURRENT.md` with a few lines (counts, last applied id, next pointer). No per-job narration in state files.
 
 ## Interruptions & errors
 
-- Session dies / browser breaks → on resume, read `progress.md` + the JHS store (`list_applications` / `get_job`): an application row or `applied` status = done, absent = redo. Never resubmit a job that already has an application (`mark_applied` refuses a second one).
-- Form rejects input → log the error in the job's `status_reason` (`update_job`), apply the fix, note the workaround in the platform playbook, retry once; second failure → `update_job(status: "blocked", status_reason: ...)`, move on (Copilot may ask).
-- Never lose track of position: `progress.md` always holds the worklist pointer.
+- Session dies / browser breaks → read `state/CURRENT.md` + JHS (`dashboard`, `list_jobs(ids=[…])`): an `applied` row = done; `new` = redo. Never resubmit a job that has an application (`mark_applied` refuses a second one).
+- Form rejects input → log the error in the job's `status_reason`, apply the fix, note the workaround in the platform playbook, retry once; second failure → `blocked`, move on.
+- Never lose track of position: `state/CURRENT.md` always holds the worklist pointer.
 
 ## Finish — report (always, Autopilot especially)
 
-Write `state/reports/<YYYY-MM-DD>-apply.md`, then show it in chat (counts from this run: `mark_applied` successes, `update_job` blocked/skipped, `dashboard` totals):
+Write `state/archive/reports/<YYYY-MM-DD>-apply.md` (archive, not auto-read), then show it in chat (counts from this run: `mark_applied` successes, `update_job` blocked/skipped, `dashboard` totals):
 
 ```
 apply report — YYYY-MM-DD   mode: autopilot
@@ -64,7 +64,7 @@ Then handle the user's response:
 
 ## Rules
 
-- **Zero duplicate applications.** Check `get_job` / `list_applications` before every submission; `mark_applied` refuses a second application per job.
+- **Zero duplicate applications.** Check the job's status in JHS before acting; `mark_applied` refuses a second application per job.
 - Every submission, skip, account, and assumption is persisted to JHS / `state/` before moving on.
 - Copilot asks sparingly and batches questions; Autopilot never asks mid-run and never stops until the worklist is done or blocked by something only the user can resolve.
 - The user may stop, redirect, or veto at any moment — immediately checkpoint and comply.
