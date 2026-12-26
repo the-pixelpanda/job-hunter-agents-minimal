@@ -2,6 +2,18 @@
 
 Everything you know lives in the **JHS job store** (jobs, statuses, applications, duplicate pairs) and the gitignored `state/` folder (everything else). `state/` is gitignored: never staged, never committed, never pushed, never copied into `playbook/` or any tracked file. If conversation context is lost, the JHS store + `state/` are the only survivors — write accordingly.
 
+## JHS MCP at a glance (why & what)
+
+**Why:** searching and applying generates durable facts — jobs found, where each stands, what was submitted, which postings may be duplicates — that must survive chat resets, crashes and new sessions, and be shared across them. JHS MCP is the single hosted store for those facts; the agent reads and writes them through MCP tools instead of local files.
+
+**What it covers** (by capability — the exact tools and parameters come from the live MCP metadata):
+- **Jobs** — postings found: store new batches (automatic duplicate detection), list/filter, inspect, update or repair a job's record and state.
+- **Applications** — what was submitted: the record behind "applied", with dates, platform/account, confirmation and notes; also used for caps and history.
+- **Duplicates** — possible duplicate postings flagged by the store, reviewed and resolved as same/different/unsure; never auto-merged.
+- **Queues** — named queues for the jobs you plan to work through; enqueue, dequeue, abandon, view.
+- **Overview** — counts and breakdowns across jobs and applications.
+- **Geography** — bundled reference for consistent country/region/city naming.
+
 ## Job store — JHS MCP (source of truth)
 
 The live store for jobs, statuses, applications and duplicate pairs is the **JHS MCP server** — a hosted, Postgres-backed state service reached through the harness's MCP connection. If the JHS tools are missing or unreachable, stop and tell the user — never fall back to local files.
@@ -27,6 +39,32 @@ Behavioral rules that hold regardless of API shape:
 - Before acting on any job, verify its current status from the store; only jobs in the actionable/problem states the workflow expects may be touched. **Applied jobs are never applied again** — the record-application tool refuses a second application; trust it.
 - Do not list duplicate pairs during an apply run (it returns full job records and is heavy); exclude involved job ids from your pool instead and resolve pairs separately when asked or when one blocks a target.
 - Repair or backfill missing job fields (description, easy-apply flag, remote type, apply link, etc.) with the update tool when discovered later.
+
+## Queues — the saved worklist
+
+A queue is a **named lane** of jobs the user intends to work through. The store supports several named queues in parallel and reports how many jobs each holds (use the queue tools as the live MCP metadata describes them).
+
+How we use them:
+
+- **Search only produces open jobs; nothing is queued automatically.** When the user selects targets ("queue these", "save the Workable ones for tomorrow", "apply the Jordan lane"), enqueue those jobs into a named queue that reflects the batch/purpose (e.g. `jordan-remote`), with a short reason. Jobs can be enqueued from existing records or created straight into a queue with their full job data.
+- **One lane per batch/purpose.** Multiple queues are parallel lanes, not one global list. Check the queue list to see what is pending and its counts.
+- **Apply / Advance works from a queue.** If the user names a queue, process only that queue. Otherwise process the active queue recorded in `state/CURRENT.md` (or the default queue if none is recorded). The queue's pending count going down is the progress signal. Record the active queue in `state/CURRENT.md` whenever it changes.
+- **Leaving a queue:** recording an application takes the job out of the queue's pending work. If the user wants a queued job held back (still a candidate), dequeue it — it returns to the open pool with its queue cleared. If the user rejects it or drops the plan, abandon it with a reason so it never resurfaces.
+- **Queues live in JHS, not in state files.** Never mark a job "queued" only in `state/CURRENT.md` prose — actually enqueue it in the store, or the apply worklist will not see it.
+- A job sits in one active queue at a time. To move a job to another queue, dequeue it first, then enqueue it into the new queue.
+- Only jobs that are currently queued can be dequeued or abandoned; a job already in the target queue is returned unchanged.
+
+## Status policy
+
+The exact status values are defined by the live JHS MCP metadata — map these intents to the matching value it exposes:
+
+- **Open / actionable** — freshly found, awaiting triage or selection.
+- **Queued** — selected into a named queue, waiting to be worked through.
+- **Applied** — recorded submission. Terminal: applied jobs are never applied again.
+- **Needs user** — blocked on something only the user can resolve; do not retry until the user unblocks it or orders a reopen.
+- **Expired** — posting confirmed dead; no action.
+- **Not pursuing / abandoned** — rejected or dropped; always record the reason (prefix policy/blacklist rejections with `BLACKLISTED: <reason>`) so it is never surfaced or applied again.
+- **Reopen** a non-applied job only on an explicit owner order, with a reason. Never move a job out of applied.
 
 ## State tree (create lazily, on first need)
 

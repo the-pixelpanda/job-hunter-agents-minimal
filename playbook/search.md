@@ -31,6 +31,7 @@ Tips:
    - possible → a possible-duplicate pair was created. Do not dump pairs with the duplicate-list tool (it returns full records): note both job ids, exclude them from the pool, and resolve in a batch (see `playbook/memory.md`) only when a pair blocks a target or the user asks.
    - new → stored; keep the job id if you will act on it later.
 3. Apply quick criteria from `criteria.md`: obviously-off-target hits → mark them with the JHS update tool as not-to-pursue using the status/reason values its metadata provides (encode `BLACKLISTED: <reason>` in the reason) so they are never surfaced or applied later; otherwise leave them actionable (optionally set score/score reason if the schema offers them).
+4. **Queue on user selection** — search itself never queues jobs. When the user picks targets to save or work through later ("queue these", "apply the Jordan ones tomorrow"), enqueue them into a named queue reflecting the batch/purpose (see "Queues — the saved worklist" in `playbook/memory.md`), and note the active queue in `state/CURRENT.md`.
 
 Checkpoint: the JHS store is the checkpoint (every ingest outcome is stored server-side). At the end of the run put a few lines in `state/CURRENT.md` (new stored, dupes, queue total) — no per-job narration.
 

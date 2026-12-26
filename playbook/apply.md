@@ -14,7 +14,7 @@ Choose the mode from `state/CURRENT.md`; user can switch at any time. Persist th
 ## Setup (once per session — read little)
 
 1. Read **only** `state/CURRENT.md`, `state/decisions.md`, `state/answers/forms.md`, `state/accounts/index.md`, and `state/accounts/<platform>.md` for the platforms in the batch. Do **not** read old reports, kits, logs or archives. `state/CURRENT-KIT.md` is the one fact book for applying.
-2. Build the worklist from the store with **one filtered list call** using the filters and selectable fields its schema exposes (don't request fields the tool doesn't offer; don't fetch everything and filter locally). Fetch full records (including descriptions) only for the chosen targets, using the batch get/list tool the schema provides — not one get-call per candidate.
+2. Build the worklist from the store with **one filtered list call** using the filters and selectable fields its schema exposes (don't request fields the tool doesn't offer; don't fetch everything and filter locally). The worklist is the **active queue**: if the user names a queue, use only that queue; otherwise use the queue recorded in `state/CURRENT.md` (or the default queue if none is recorded). No active queue → fall back to the open/actionable jobs and confirm the scope of the batch. See "Queues — the saved worklist" in `playbook/memory.md`. Fetch full records (including descriptions) only for the chosen targets, using the batch get/list tool the schema provides — not one get-call per candidate.
 3. If the worklist is empty → report "nothing to apply to" (and why: all applied / queue empty) and stop. Never dump duplicate pairs or open archives to diagnose it.
 4. Accounts: check `state/accounts/index.md` for the platforms needed — pre-authenticated session → use it; stored credentials → log in; none → create with `badr.alashqar.apply@gmail.com` (Google sign-in first). Never invent a personal identity. Record any new account immediately.
 5. Caps: per-employer **max 2 per cycle (day), max 5 lifetime**; frozen employers listed in `state/CURRENT.md`. Check today's applications for that company from the store (use the applications/jobs filter tool with its schema's company + applied-date filters).
@@ -63,6 +63,7 @@ Then handle the user's response:
 ## Rules
 
 - **Zero duplicate applications.** Check the job's status in JHS before acting; the record-application tool refuses a second application per job.
+- Work through the active queue; a job that can't be completed goes to needs-user/blocked, a job the user drops is abandoned with a reason, and a job already applied is never touched again (see "Status policy" in `playbook/memory.md`).
 - Every submission, skip, account, and assumption is persisted to JHS / `state/` before moving on.
 - Copilot asks sparingly and batches questions; Autopilot never asks mid-run and never stops until the worklist is done or blocked by something only the user can resolve.
 - The user may stop, redirect, or veto at any moment — immediately checkpoint and comply.
