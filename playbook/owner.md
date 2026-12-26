@@ -10,6 +10,7 @@
 - Add, rename, or remove framework files/playbook pages; reword rules; change default modes or names.
 - Restructure the mode menus, the state schema (in `playbook/memory.md`), the dedup algorithm — but **never loosen the dedup rule or the "state/ is never committed" rule** without the user stating that explicitly as the goal.
 - Change how the framework talks to the job store (the JHS MCP tools, their status mapping, the search/apply flows) — the job store itself is external.
+- **Keep JHS API docs out of the repo.** Tool names, parameters, fields, status enums, limits and response shapes belong to the live MCP tool metadata. The repo records only generic, stable workflow and behavior (that the store is JHS MCP, that the agent reads the MCP metadata before calling, and the workflow rules). Never copy API details into tracked files — they go stale on the next JHS patch. If a doc disagrees with the live MCP metadata, the metadata wins and the doc should be generalized, not patched.
 
 ## What it must never do
 

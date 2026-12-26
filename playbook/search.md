@@ -1,6 +1,6 @@
 # Search (Scout / Campaign) — finding jobs without duplicates
 
-Runs in **Scout** (search only) or **Campaign** (search + apply). Never applies in Scout mode. Jobs are stored in the **JHS job store** (JHS MCP tools — in this harness `mcp__jhs__*`; see `playbook/memory.md`).
+Runs in **Scout** (search only) or **Campaign** (search + apply). Never applies in Scout mode. Jobs are stored in the **JHS job store** through its MCP tools — read their metadata/schemas for exact tool names and fields (see `playbook/memory.md`).
 
 ## 1. Build queries
 
@@ -15,30 +15,28 @@ Use the harness's search/browser tools across job boards and aggregators (Linked
 Tips:
 
 - Prefer board-native filters (date posted, remote, seniority) to keep result quality high.
-- Record the source query for every hit — pass it as the ingest `query` (and filters in `params`).
+- Record the source query for every hit and pass it (plus filters) to the ingest tool as its schema allows.
 
 ## 3. Harvest loop (per result / per batch)
 
-1. Extract the full job record for every hit — do not ingest bare title/company/location stubs. Required fields:
-   - `title`, `company_name`, `location`, `country_code` (when known), `platform`, `external_id` (from the URL / ATS req), `url` (listing) and `apply_url` (direct apply link when it differs).
-   - **`description` — the full job description / JD text** (responsibilities, requirements, skills, seniority). Fetch the job detail page when the search card doesn't include it. If the JD genuinely cannot be retrieved, record that explicitly and re-fetch before applying; never invent one.
-   - **`is_easy_apply`** — `true` for board-native Easy Apply (e.g. LinkedIn Easy Apply button / "Easy Apply" badge), `false` for offsite/ATS redirect (Workday, Greenhouse, Lever, Workable, company site, etc.). Omit only when genuinely unknown.
-   - **`remote_type`** — `onsite` | `hybrid` | `remote` | `unknown`, read from the job page / location / work-mode text.
-   - `employment_type`, `salary_text` (if shown), `posted_at`, and any other structured detail visible on the page (seniority, benefits, language, experience years).
-2. Send the batch to the store with `ingest_jobs`:
-   - `source` = platform (e.g. `linkedin`), `query` = the search query, `params` = the search filters,
-   - `items` (up to 500; `title` + `company_name` required; always include `platform`, `external_id`, `url`/`apply_url`, `description`, `is_easy_apply`, `remote_type`, `location`, `employment_type`, `posted_at`, `salary_text` when available).
-   The store performs source, exact and possible duplicate detection without auto-merging and returns per-item `outcome` + `job_id`:
-   - `duplicate` → known job; count as duplicate, do not act on it again.
-   - possible → a possible-duplicate pair was created. Do not dump pairs with `list_duplicates` (it returns full records, 50 KB+): note both job ids, exclude them from the pool, and resolve in a batch (see `playbook/memory.md`) only when a pair blocks a target or the user asks.
-   - `new` → stored; keep the `job_id` if you will act on it later.
-3. Apply quick criteria from `criteria.md`: obviously-off-target hits → `update_job(id, status: "skipped", status_reason: "BLACKLISTED: <reason>")` (the store has no `blacklisted` status — use `skipped` + reason) so they are never surfaced or applied later; otherwise keep `new` (optionally set `score` / `score_reason`).
+1. **Harvest the full job record for every hit — never ingest bare title/company/location stubs.** Open the job detail page when the search card is thin. Collect:
+   - identity & links: title, company, location, country when known, platform, external id from the URL / ATS req, listing URL and the direct apply link;
+   - **full job description / JD text** (responsibilities, requirements, skills, seniority). If the JD genuinely cannot be retrieved, record that explicitly and re-fetch before applying; never invent one;
+   - **Easy Apply**: `true` for board-native Easy Apply (e.g. LinkedIn Easy Apply button/badge), `false` for offsite/ATS redirect (Workday, Greenhouse, Lever, Workable, company site…); unknown only if the page truly doesn't say;
+   - **work mode**: remote / hybrid / onsite (from the job page, location or work-mode text);
+   - employment type, salary if shown, posted date, and any other structured detail on the page (seniority, benefits, language, experience years).
+   Map these to the exact field names in the JHS ingest tool's schema (read the schema from MCP; don't guess field names).
+2. **Send the batch to the store with the ingest tool**, following its live schema: source platform, the search query and filters, and the batch items with every field the schema accepts. The store performs duplicate detection without auto-merging and returns a per-item outcome + job id:
+   - duplicate → known job; count as duplicate, do not act on it again.
+   - possible → a possible-duplicate pair was created. Do not dump pairs with the duplicate-list tool (it returns full records): note both job ids, exclude them from the pool, and resolve in a batch (see `playbook/memory.md`) only when a pair blocks a target or the user asks.
+   - new → stored; keep the job id if you will act on it later.
+3. Apply quick criteria from `criteria.md`: obviously-off-target hits → mark them with the JHS update tool as not-to-pursue using the status/reason values its metadata provides (encode `BLACKLISTED: <reason>` in the reason) so they are never surfaced or applied later; otherwise leave them actionable (optionally set score/score reason if the schema offers them).
 
-Checkpoint: the JHS store is the checkpoint (every `ingest_jobs` outcome is stored server-side). At the end of the run put a few lines in `state/CURRENT.md` (new stored, dupes, queue total) — no per-job narration.
+Checkpoint: the JHS store is the checkpoint (every ingest outcome is stored server-side). At the end of the run put a few lines in `state/CURRENT.md` (new stored, dupes, queue total) — no per-job narration.
 
 ## 4. Close out the run
 
-1. Read the queue view from the store with one filtered call: `list_jobs(status=["new","queued"], fields="id,title,company_name,platform,remote_type,location,apply_url,posted_at", limit=200, sort="posted_at desc")`; `dashboard` gives totals. The old `queue.md` is a legacy archive (moved to `state/archive/`) — never read or rebuild it.
+1. Read the open-work view from the store with one filtered list call using the filters/fields the tool schema actually exposes; the JHS overview/dashboard tool gives totals. Legacy local queue files are archives (moved to `state/archive/`) — never read or rebuild them.
 2. One short line in `state/CURRENT.md` (queries used, hits, new stored, dupes skipped). No `log.md` essay.
 3. Report to the user in one short block (counts from the ingest responses):
 
@@ -51,8 +49,9 @@ next: say "apply" (advance) or "campaign" to search+apply
 
 ## Rules
 
-- Never store the same job twice — always pass `platform`, `external_id`, `url` to `ingest_jobs` and read the returned outcomes.
-- Every ingested job carries its important info: **full JD (`description`), `is_easy_apply`, `remote_type`, `apply_url` (plus `url`, `platform`, `external_id`, `location`, `employment_type`, `salary_text`, `posted_at` when shown)**. A search run that stores jobs without these is incomplete — backfill with `update_job(id, ...)` when a field is discovered later.
+- Never store the same job twice — always pass the identity fields the ingest schema asks for (platform, external id, URL…) and read the returned outcomes.
+- **Every ingested job carries its important info**: full JD, Easy Apply flag, remote/onsite/hybrid, apply link and listing URL, plus location, employment type, salary and posted date when shown. A search run that stores jobs without these is incomplete — backfill with the JHS update tool when a field is discovered later.
+- JHS field names, required fields, allowed values, batch limits and tool names come from the live MCP tool metadata — never from this file or memory.
 - Never write job rows to any file; the JHS store is the only job store (legacy ledgers live in `state/archive/`, read-only).
 - Never apply in Scout mode.
 - Re-running the same queries must produce 0 `new` outcomes (all `duplicate` / possible) — if it produces new ones, the dedup fields were wrong; fix before continuing.

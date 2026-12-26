@@ -4,20 +4,29 @@ Everything you know lives in the **JHS job store** (jobs, statuses, applications
 
 ## Job store — JHS MCP (source of truth)
 
-The live store for jobs, statuses, applications and duplicate pairs is the **JHS MCP server** — a hosted, Postgres-backed state service. Its tools are `dashboard`, `ingest_jobs`, `list_jobs`, `get_job`, `update_job`, `mark_applied`, `list_applications`, `list_duplicates`, `resolve_duplicate`. In this harness they are exposed as `mcp__jhs__<tool>`; other harnesses may expose `jhs_<tool>`. If the JHS tools are missing or unreachable, stop and tell the user — never fall back to the legacy file ledgers.
+The live store for jobs, statuses, applications and duplicate pairs is the **JHS MCP server** — a hosted, Postgres-backed state service reached through the harness's MCP connection. If the JHS tools are missing or unreachable, stop and tell the user — never fall back to local files.
 
-| Tool | Use |
-|---|---|
-| `dashboard` | counts by status, applications total, pending duplicate pairs |
-| `ingest_jobs` | store one search-run batch: `source`, `query`, `params`, `items` (≤500). Item fields: `title`, `company_name` (required), `platform`, `external_id`, `url` / `apply_url`, `location`, `remote_type` (`onsite`/`hybrid`/`remote`/`unknown`), `employment_type`, `salary_text`, `posted_at`, `description`, `is_easy_apply` (`true`/`false`, omit if unknown), `country_code`. Always send `platform` + `external_id` + full `description` + `is_easy_apply` + `remote_type` + `apply_url` on first ingest. Missing fields can be repaired later with `update_job` (`is_easy_apply: null` clears it). Detects source/exact/possible duplicates without auto-merging; returns per-item `outcome` + `job_id` — keep the `job_id`. |
-| `list_jobs` | read the worklist / status view: `status` (string or array), `q`, `ids` (batch lookup), `platform`, `company`, `location`, `remote_type`, `posted_since`, `applied_since`, `external_id`, `fields` (select fields, e.g. `id,title,company_name,apply_url,platform,external_id,location`), `sort`/`order`, `limit` ≤200, `offset`. Default returns metadata incl. `url`/`apply_url`/`platform`/`external_id` **without** `description`. Returns `{jobs,total,limit,offset,has_more}`. Use ONE call with `ids=[...]` + `fields=id,description` instead of `get_job` per candidate. |
-| `get_job` | one job with `sources`, `history`, `application`, `possible_duplicates` — only when you need the full record |
-| `update_job` | set `status`, `priority`, `score`, `status_reason`, `score_reason` |
-| `mark_applied` | record an application and move the job to `applied`; refuses a second application for the same job. Fields: `applied_at` (RFC 3339 **with** timezone), `apply_mode` (`autopilot` / `copilot` / `manual`), `platform`, `account_ref`, `resume_ref`, `confirmation_ref`, `notes`, `assumptions` (object) |
-| `list_applications` | list recorded applications (`limit` ≤200, `offset`; filters where available: `applied_since`, `company`, `job_id`) — for caps use `applied_since=<today>T00:00:00+03:00` |
-| `list_duplicates` / `resolve_duplicate` | review / resolve possible duplicate pairs (`same` / `different` / `unsure`). **Do not call `list_duplicates` during an apply run** — it embeds full job records (large). Exclude job ids that appear in pending pairs instead; resolve in a batch when asked or when a pair blocks a target. |
+**The live MCP tool metadata is the only authoritative JHS API reference.** Tool names, what each tool does, its input schema (required/optional fields, allowed values, batch limits), response shape and status values are all described in the MCP tool definitions. Read them from the MCP metadata before you call a tool:
 
-Job statuses: `new` → `queued` → `applying` → `applied`; also `blocked` (needs the user), `skipped` (fit / dedup / policy — encode `BLACKLISTED:` or `DUPLICATE GUARD:` in `status_reason`), `expired` (posting dead).
+- **Never trust memory, habits, or any doc in this repo for JHS tool names, parameters, field names, status values or response fields** — JHS changes independently of this repo, and the MCP metadata always reflects the current server.
+- Pick the tool whose description matches what you need, then read its schema and pass exactly what it declares. If a call errors on a field/parameter, re-read the schema and adapt — do not guess repeatedly.
+- Same for enums (statuses, remote types, apply modes, decisions): take the allowed values from the tool metadata, not from this repo.
+
+Typical capabilities the store exposes (find the actual tool by its description; the list may grow or change):
+- **inspect** — counts / overview of jobs and applications;
+- **ingest** — store a batch of found jobs with duplicate detection;
+- **list / get** — query jobs and applications with structured filters; list or batch-fetch details;
+- **update** — change a job's state or repair its metadata;
+- **record application** — record an application for a job (this also moves the job to applied);
+- **duplicates** — list and resolve possible duplicate pairs;
+- **queues** — named queues for jobs to work through (enqueue / dequeue / abandon / list).
+
+Behavioral rules that hold regardless of API shape:
+- The store performs deduplication **on ingest** without auto-merging; read each returned item outcome and keep the job id it gives you.
+- The store is the **dedup authority**: send the identity fields its ingest schema asks for (platform, external id, URL, apply link…) so re-runs produce no new duplicates.
+- Before acting on any job, verify its current status from the store; only jobs in the actionable/problem states the workflow expects may be touched. **Applied jobs are never applied again** — the record-application tool refuses a second application; trust it.
+- Do not list duplicate pairs during an apply run (it returns full job records and is heavy); exclude involved job ids from your pool instead and resolve pairs separately when asked or when one blocks a target.
+- Repair or backfill missing job fields (description, easy-apply flag, remote type, apply link, etc.) with the update tool when discovered later.
 
 ## State tree (create lazily, on first need)
 
@@ -42,35 +51,27 @@ state/
 
 1. **Persist before replying.** Learned a fact → write it to the right place immediately, then talk. Jobs, statuses, applications, duplicate decisions → JHS tool; everything else → `state/` file.
 2. **One fact, one home.** A piece of knowledge goes in its designated place; other places reference it.
-3. **Checkpoint = the JHS row.** After each `mark_applied` / `update_job`, that row IS the checkpoint. Update `state/CURRENT.md` with a few lines only (counts + next pointer) at the end of a batch — no per-job narration. `state/log.md` is optional and gets ONE short line per run at most.
-4. **Never bulk-append run history to state files.** Run detail belongs in the JHS `mark_applied` notes, the final report, or nothing. If a state file grows past a few KB, compact it to its live section and move the rest to `state/archive/`.
+3. **Checkpoint = the JHS row.** After each recorded application or job update, that row IS the checkpoint. Update `state/CURRENT.md` with a few lines only (counts + next pointer) at the end of a batch — no per-job narration. `state/log.md` is optional and gets ONE short line per run at most.
+4. **Never bulk-append run history to state files.** Run detail belongs in the JHS application notes, the final report, or nothing. If a state file grows past a few KB, compact it to its live section and move the rest to `state/archive/`.
 5. **Read before ask.** Before asking the user anything, check `state/answers/forms.md`, `state/decisions.md`, `state/candidate/profile.md` and the JHS store.
 6. **Do not read archives/reports/kits at session start.** Read `state/CURRENT.md`, then only the playbook and the platform note(s) for the job at hand. History is for when the user asks about it.
 
-## Deduplication algorithm (applies to search AND apply, everywhere)
+## Deduplication (applies to search AND apply, everywhere)
 
-The JHS store is the dedup authority. On ingest it matches a posting in priority order:
-
-1. **`platform:external-id`** — always send both `platform` and `external_id` (the id in the job URL / ATS req).
-2. **Canonical URL** — host + path, lowercase, no `www.`, no trailing slash, no tracking params.
-3. **Fuzzy key** — normalized `title|company|location`.
+The JHS store is the dedup authority. On ingest it decides whether a posting is new, a known duplicate, or a possible duplicate of an existing job; it never auto-merges and always tells you the outcome.
 
 Rules:
 
-- **Storing**: always through `ingest_jobs`; never write job rows to files. Read the per-item `outcome`: `new` → stored; `duplicate` → known, never act on it again; possible → the store created a duplicate pair. Do not chase pairs during an apply run — just exclude both job ids from the pool.
-- **Before touching a job**: its `status` from `list_jobs` must be `new`/`queued` (not `applied`, `blocked`, `skipped`, `expired`). `mark_applied` refuses a second application for the same job — trust it.
-- **Cross-platform**: the same opening on two platforms is ingested twice; the store may link the two as a possible duplicate.
-- **Applied jobs are never applied again.** `blocked`/`skipped`/`expired` jobs are not re-queued; reopen only on an explicit owner order (`update_job` back to `queued`/`new` with a reason).
-- Legacy LinkedIn ids: old rows stored the bare numeric id while newer rows used `linkedin:<id>`; normalise by stripping `linkedin:` when deduping. Send the bare numeric id as `external_id` with `platform: linkedin`.
-
-### Legacy file ledgers (archive, read-only)
-
-The pre-2026-12-21 `ledger.jsonl` files were migrated to JHS and moved to `state/archive/` on 2026-12-22. Never read, append to, or use them for dedup or status.
+- **Storing**: always through the store's ingest tool; never write job rows to files. Read each returned outcome: new → stored; duplicate → known, never act on it again; possible → a duplicate pair was created for you to resolve. Do not chase pairs during an apply run — just exclude the involved job ids from the pool.
+- **Before touching a job**: verify its status from the store; only act on jobs whose status is actionable in the current workflow. Record-application refuses a second application for the same job — trust it.
+- **Cross-platform**: the same opening on two platforms may be ingested twice; the store links them as a possible duplicate.
+- **Applied jobs are never applied again.** Blocked/closed/rejected jobs are not re-queued; reopen only on an explicit owner order (via the update tool, with a reason).
+- Legacy pre-JHS file ledgers live in `state/archive/` — read-only archive, never used for dedup or status.
 
 ## Resume & recovery
 
-- **Normal**: session start → read `state/CURRENT.md` → `dashboard` → announce the last action → continue with the task.
-- **Crash mid-run**: the JHS store is current per unit (`mark_applied` / `update_job` rows). Re-verify the last unit with `list_jobs(ids=[...])` — an `applied` row means submitted; if `new`, redo it.
+- **Normal**: session start → read `state/CURRENT.md` → JHS overview tool → announce the last action → continue with the task.
+- **Crash mid-run**: the JHS store is current per unit (each record/update is a row). Re-verify the last unit from the store — a recorded application means submitted; if the job is still open, redo it.
 - **`state/` damaged/missing**: rebuild from JHS + `state/archive/`; tell the user what could not be recovered.
 - **Ambiguity**: when unsure whether something completed, check JHS first.
 
